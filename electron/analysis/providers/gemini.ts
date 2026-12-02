@@ -3,6 +3,7 @@ import type { AnalysisContext, AnalysisProvider, ChunkInput, ScoredChunk, Vision
 import { buildChunksText, buildSystemPrompt, parseScoredResponse, RESPONSE_SCHEMA } from "./prompt";
 
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
+const REQUEST_TIMEOUT_MS = 60_000;
 
 interface GeminiPart {
   text?: string;
@@ -49,7 +50,7 @@ export class GeminiProvider implements AnalysisProvider {
   }
 
   private async generate(parts: GeminiPart[], ctx: AnalysisContext): Promise<ScoredChunk[]> {
-    const url = `${ENDPOINT}/${this.model}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+    const url = `${ENDPOINT}/${encodeURIComponent(this.model)}:generateContent`;
     const body = {
       systemInstruction: { parts: [{ text: buildSystemPrompt(ctx) }] },
       contents: [{ role: "user", parts }],
@@ -64,8 +65,12 @@ export class GeminiProvider implements AnalysisProvider {
     try {
       response = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": this.apiKey,
+        },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
       throw new Error(`Could not reach Gemini. Check your internet connection. (${(err as Error).message})`, {

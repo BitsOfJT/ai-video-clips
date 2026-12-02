@@ -4,6 +4,16 @@ import { cn } from "@/renderer/lib/utils";
 import { useAppStore } from "@/renderer/store/useAppStore";
 import { IPC_CHANNELS, SUPPORTED_VIDEO_EXTENSIONS } from "@/constants";
 
+function resolveFilePath(file: File): string | undefined {
+  try {
+    const p = window.electronAPI?.getPathForFile?.(file);
+    if (p) return p;
+  } catch {
+    // Fall back to legacy File.path when running outside Electron or in tests.
+  }
+  return (file as File & { path?: string }).path;
+}
+
 function isSupportedVideo(filePath: string): boolean {
   const lowerPath = filePath.toLowerCase();
   return SUPPORTED_VIDEO_EXTENSIONS.some((ext) => lowerPath.endsWith(ext));
@@ -75,7 +85,7 @@ export default function ImportZone({ variant = "hero" }: ImportZoneProps) {
           if (handle?.kind === "file") {
             const fileHandle = handle as FileSystemFileHandle;
             const file = await fileHandle.getFile();
-            const pathFromFile = (file as File & { path?: string }).path;
+            const pathFromFile = resolveFilePath(file);
             if (pathFromFile) candidates.push(pathFromFile);
           }
         } catch {
@@ -85,13 +95,13 @@ export default function ImportZone({ variant = "hero" }: ImportZoneProps) {
 
       const file = item.getAsFile();
       if (file) {
-        const pathFromFile = (file as File & { path?: string }).path;
+        const pathFromFile = resolveFilePath(file);
         if (pathFromFile) candidates.push(pathFromFile);
       }
     }
 
     for (const file of Array.from(event.dataTransfer.files ?? [])) {
-      const pathFromFile = (file as File & { path?: string }).path;
+      const pathFromFile = resolveFilePath(file);
       if (pathFromFile && !candidates.includes(pathFromFile)) {
         candidates.push(pathFromFile);
       }
@@ -133,8 +143,9 @@ export default function ImportZone({ variant = "hero" }: ImportZoneProps) {
   const handleFileInputChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const file = event.currentTarget.files?.[0];
-      if (file?.path) {
-        void importVideoFile(file.path);
+      const filePath = file ? resolveFilePath(file) : undefined;
+      if (filePath) {
+        void importVideoFile(filePath);
       }
       event.currentTarget.value = "";
     },

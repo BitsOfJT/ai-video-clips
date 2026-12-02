@@ -18,7 +18,7 @@ export function registerAppVideoScheme(): void {
       privileges: {
         standard: true,
         secure: true,
-        bypassCSP: true,
+        corsEnabled: true,
         supportFetchAPI: true,
         stream: true,
       },

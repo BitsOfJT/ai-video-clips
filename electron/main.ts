@@ -20,7 +20,13 @@ import type {
   SystemHealthCheck,
 } from "../src/types/electron";
 import { CONTENT_SECURITY_POLICY, IPC_CHANNELS, WINDOW } from "../src/constants";
-import { getSettings, getGeminiApiKey, updateSettings } from "./settings";
+import {
+  getSettings,
+  getGeminiApiKey,
+  updateSettings,
+  validateFfmpegPath,
+  validateOllamaBaseUrl,
+} from "./settings";
 import { analyzeProject, type AnalyzedClip } from "./analysis/analyzer";
 import { extractKeyframes } from "./analysis/keyframes";
 import type { AnalysisProvider } from "./analysis/providers/types";
@@ -140,6 +146,25 @@ function attachRendererDiagnostics(win: BrowserWindow): void {
   });
 }
 
+function isTrustedAppNavigation(navigationUrl: string): boolean {
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    try {
+      return new URL(navigationUrl).origin === new URL(devUrl).origin;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const parsed = new URL(navigationUrl);
+    if (parsed.protocol !== "file:") return false;
+    const expectedPath = path.resolve(app.getAppPath(), "dist", "index.html");
+    return path.resolve(fileURLToPath(parsed)) === expectedPath;
+  } catch {
+    return false;
+  }
+}
+
 function createWindow(): void {
   const preloadPath = path.join(__dirname, "../preload/preload.cjs");
 
@@ -153,8 +178,16 @@ function createWindow(): void {
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
+
+  mainWindow.webContents.on("will-navigate", (event, navigationUrl) => {
+    if (!isTrustedAppNavigation(navigationUrl)) {
+      event.preventDefault();
+    }
+  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 
   attachRendererDiagnostics(mainWindow);
   configureSecurityPolicy();
@@ -190,12 +223,23 @@ async function loadRenderer(): Promise<void> {
 function configureSecurityPolicy(): void {
   if (!mainWindow) return;
 
-  const isDev = !!process.env.VITE_DEV_SERVER_URL;
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const isDev = !!devUrl;
+  const devOrigin = devUrl ? new URL(devUrl).origin : null;
   const csp = isDev
     ? "default-src 'self' 'unsafe-inline' 'unsafe-eval' http://localhost:5173 ws://localhost:5173; script-src 'self' 'unsafe-inline' 'unsafe-eval' http://localhost:5173; style-src 'self' 'unsafe-inline' http://localhost:5173 https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: http://localhost:5173; connect-src 'self' ws://localhost:5173 http://localhost:5173; media-src app-video:;"
     : CONTENT_SECURITY_POLICY;
 
   mainWindow.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+    const isAppOrigin = devOrigin
+      ? details.url === devOrigin || details.url.startsWith(`${devOrigin}/`)
+      : details.url.startsWith("file://");
+
+    if (!isAppOrigin) {
+      callback({ responseHeaders: details.responseHeaders });
+      return;
+    }
+
     callback({
       responseHeaders: {
         ...details.responseHeaders,
@@ -1214,8 +1258,9 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.FFMPEG_VALIDATE, async (_event, ffmpegPath: string): Promise<boolean> => {
     try {
-      if (!ffmpegPath) return false;
-      const { stdout } = await execFileAsync(ffmpegPath, ["-version"]);
+      const canonicalPath = validateFfmpegPath(ffmpegPath);
+      if (!canonicalPath) return false;
+      const { stdout } = await execFileAsync(canonicalPath, ["-version"]);
       return stdout.includes("ffmpeg");
     } catch {
       return false;
@@ -1228,22 +1273,7 @@ function registerIpcHandlers(): void {
       throw new Error("Ollama URL is empty");
     }
 
-    let normalized: string;
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        throw new Error("Ollama URL must use http:// or https://");
-      }
-      if (parsed.pathname.includes("..") || trimmed.includes("@") || parsed.username || parsed.password) {
-        throw new Error("Invalid Ollama URL");
-      }
-      normalized = `${parsed.protocol}//${parsed.host}`;
-    } catch (err) {
-      if (err instanceof Error && err.message.includes("Ollama URL")) {
-        throw err;
-      }
-      throw new Error("Ollama URL must start with http:// or https://", { cause: err });
-    }
+    const normalized = validateOllamaBaseUrl(trimmed);
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
