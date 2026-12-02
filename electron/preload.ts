@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { IPC_CHANNELS, VALID_IPC_CHANNELS } from "../src/constants.js";
 
 const validChannels = VALID_IPC_CHANNELS;
@@ -17,6 +17,7 @@ async function invoke<T>(channel: Channel, ...args: unknown[]): Promise<T> {
  */
 const electronAPI = {
   invoke,
+  getPathForFile: (file: File): string => webUtils.getPathForFile(file),
 
   // One-way listeners: securely wrap ipcRenderer.on to only accept whitelisted channels.
   // Named channel constants are used directly so reordering in constants.ts cannot break them.

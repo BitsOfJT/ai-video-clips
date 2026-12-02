@@ -254,6 +254,7 @@ export type ElectronChannel =
 
 export interface ElectronAPI {
   invoke: <T>(channel: ElectronChannel, ...args: unknown[]) => Promise<T>;
+  getPathForFile?: (file: File) => string;
   // One-way listeners (preloaded in renderer)
   onTranscriptionProgress: (callback: (payload: TranscriptionProgressPayload) => void) => void;
   onTranscriptionComplete: (callback: (payload: TranscriptionCompletePayload) => void) => void;
