@@ -94,6 +94,14 @@ def ms_to_ass_time(ms: int) -> str:
     return f"{hours}:{minutes:02d}:{seconds:02d}.{centiseconds:02d}"
 
 
+_ASS_UNSAFE_RE = re.compile(r"[\r\n{}\\]+")
+
+
+def sanitize_ass_word(word: str) -> str:
+    """Strip CR/LF, braces, and backslashes that could inject ASS tags or events."""
+    return _ASS_UNSAFE_RE.sub("", str(word))
+
+
 def generate_ass_subtitles(
     words: list[dict[str, Any]],
     start_ms: int,
@@ -125,7 +133,7 @@ def generate_ass_subtitles(
         rel_end = min(clip_duration_ms, w_end_ms - start_ms)
 
         adjusted_words.append({
-            "word": w["word"],
+            "word": sanitize_ass_word(w["word"]),
             "start_ms": rel_start,
             "end_ms": rel_end,
         })
@@ -256,19 +264,17 @@ def get_video_resolution(video_path: str, ffmpeg_path: str = "ffmpeg") -> tuple[
 def escape_subtitle_path(path_str: str) -> str:
     """Escape a path for the FFmpeg subtitles filter.
 
-    FFmpeg subtitles filter syntax accepts either:
-        subtitles=/path/to/file.ass
-    or, for paths containing special characters:
-        subtitles='filename=/path/to/file.ass'
-
-    We always use the quoted filename= form so spaces, commas, and colons are
-    handled safely across platforms. Single quotes inside the path are doubled
-    ('') to escape them within the FFmpeg quoted string.
+    Returns a single-quoted `filename='...'` option expression suitable for
+    direct interpolation as `,subtitles={escape_subtitle_path(path)}` without
+    outer quotes. Escapes colons (`\\:`) and single quotes (`'\\\\\\''`) so
+    both FFmpeg's filtergraph parser and option parser treat the path literally.
     """
     # Normalize Windows backslashes to forward slashes.
     p = path_str.replace("\\", "/")
-    # Escape single quotes by doubling them (FFmpeg quoted-string rule).
-    p = p.replace("'", "''")
+    # Escape colons for FFmpeg's filter-option parser (e.g. Windows drive letters).
+    p = p.replace(":", "\\:")
+    # Escape single quotes through both filtergraph and option parsing levels.
+    p = p.replace("'", "'\\\\\\''")
     return f"filename='{p}'"
 
 
@@ -360,7 +366,7 @@ def main() -> None:
                 generate_ass_subtitles(words, start_ms, end_ms, temp_ass_path)
                 
                 escaped_ass = escape_subtitle_path(temp_ass_path)
-                subtitles_filter = f",subtitles='{escaped_ass}'"
+                subtitles_filter = f",subtitles={escaped_ass}"
                 print(f"Generated subtitles file at: {temp_ass_path}", file=sys.stderr, flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"Warning: Failed to compile subtitles: {exc}", file=sys.stderr, flush=True)

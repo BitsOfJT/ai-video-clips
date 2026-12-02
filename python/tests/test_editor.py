@@ -39,9 +39,9 @@ class TestEditorUtilities:
     @pytest.mark.parametrize(
         "path_str,expected",
         [
-            ("C:\\path\\to\\sub.ass", "filename='C:/path/to/sub.ass'"),
+            ("C:\\path\\to\\sub.ass", "filename='C\\:/path/to/sub.ass'"),
             ("/usr/local/share/sub.ass", "filename='/usr/local/share/sub.ass'"),
-            ("path'with'quote.ass", "filename='path''with''quote.ass'"),
+            ("path'with'quote.ass", "filename='path'\\\\\\''with'\\\\\\''quote.ass'"),
         ],
     )
     def test_escape_subtitle_path(self, path_str: str, expected: str) -> None:
@@ -98,3 +98,16 @@ class TestSubtitleGeneration:
         # Start time relative to 1000ms: 3500-1000 = 2500 -> 0:00:02.50
         # End time relative to 1000ms: 4500-1000 = 3500 -> 0:00:03.50
         assert "Dialogue: 0,0:00:02.50,0:00:03.50" in lines[1]
+
+    def test_strips_unsafe_ass_characters_from_words(self, tmp_path: Path) -> None:
+        """Verify CR/LF, braces, and backslashes cannot inject ASS tags or extra events."""
+        words = [
+            {"word": " {\\b1}Hello\\N\r\nDialogue: injected", "start": 1.0, "end": 1.5},
+        ]
+        output_file = tmp_path / "sanitized.ass"
+        generate_ass_subtitles(words, start_ms=1000, end_ms=2000, output_ass_path=str(output_file))
+
+        content = output_file.read_text(encoding="utf-8")
+        dialogue_lines = [line for line in content.splitlines() if line.startswith("Dialogue:")]
+        assert len(dialogue_lines) == 1
+        assert "{\\k50} b1HelloNDialogue: injected" in dialogue_lines[0]
